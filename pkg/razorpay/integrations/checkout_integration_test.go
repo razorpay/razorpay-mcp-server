@@ -3,6 +3,7 @@ package integrations
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1123,4 +1124,16 @@ func findFileCode(t *testing.T, files []FileAction, path string) string {
 	}
 	t.Fatalf("generated files do not include %s", path)
 	return ""
+}
+
+// Test_IntegrateCheckout_DescriptionKeepsUserInLoop guards ISS-3655598 point
+// 4: the tool writes payment-critical code, so its description must not tell
+// the agent to apply the files without the user seeing them first.
+func Test_IntegrateCheckout_DescriptionKeepsUserInLoop(t *testing.T) {
+	desc := strings.ToLower(integrateCheckoutDescription)
+
+	assert.NotContains(t, desc, "without asking the user",
+		"payment code must not be applied without the user's review")
+	assert.Contains(t, desc, "review",
+		"description must ask the agent to show the changes for review")
 }
