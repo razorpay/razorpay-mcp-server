@@ -78,6 +78,32 @@ The Remote MCP Server is hosted by Razorpay and provides instant access to Razor
 - **Enhanced Security**: Secure token-based authentication with automatic token rotation
 - **No Maintenance**: No need to worry about updates, patches, or server maintenance
 
+### Prerequisites
+
+`npx` is needed to use mcp server.
+You need to have Node.js installed on your system, which includes both `npm` (Node Package Manager) and `npx` (Node Package Execute) by default:
+
+#### macOS
+```bash
+# Install Node.js (which includes npm and npx) using Homebrew
+brew install node
+
+# Alternatively, download from https://nodejs.org/
+```
+
+#### Windows
+```bash
+# Install Node.js (which includes npm and npx) using Chocolatey
+choco install nodejs
+
+# Alternatively, download from https://nodejs.org/
+```
+
+#### Verify Installation
+```bash
+npx --version
+```
+
 ### Authentication
 
 The Remote MCP Server uses OAuth. The first time your MCP client connects, it opens a browser window where you sign in with your Razorpay account and approve access. The client stores the resulting access token and refreshes it on its own.
@@ -99,18 +125,6 @@ Then click **Connect** and sign in with Razorpay.
 ### Usage with Cursor, VS Code and other MCP clients (via mcp-remote)
 
 IDEs such as Cursor and VS Code connect through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote). It runs on your machine, forwards requests to the Remote MCP Server, and handles the Razorpay sign-in in your browser, returning to a `localhost` callback on your machine.
-
-`mcp-remote` needs Node.js, which includes `npx`:
-
-```bash
-# macOS
-brew install node
-
-# Windows
-choco install nodejs
-
-# Or download from https://nodejs.org/
-```
 
 Always use the pinned version shown below. `npx` runs whatever version you name, so an unpinned `mcp-remote` would pick up any new release, including a compromised one, the next time your client starts. We bump this version after reviewing a release.
 
