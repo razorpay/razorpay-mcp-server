@@ -96,25 +96,9 @@ Then click **Connect** and sign in with Razorpay.
 
 - How to install Claude Desktop: [Link](https://claude.ai/download)
 
-### Usage with Cursor
+### Usage with Cursor, VS Code and other MCP clients (via mcp-remote)
 
-Inside your Cursor settings in MCP, add this config:
-
-```json
-{
-  "mcpServers": {
-    "rzp-mcp-server": {
-      "url": "https://mcp.razorpay.com/mcp"
-    }
-  }
-}
-```
-
-Cursor shows a **Needs login** prompt for the server. Click it and sign in with Razorpay.
-
-### Usage with other MCP clients (via mcp-remote)
-
-For clients that can only start a local command and cannot connect to a URL (for example VS Code, or older versions of Claude Desktop and Cursor), use [`mcp-remote`](https://www.npmjs.com/package/mcp-remote). It runs on your machine, forwards requests to the Remote MCP Server, and handles the Razorpay sign-in in your browser.
+IDEs such as Cursor and VS Code connect through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote). It runs on your machine, forwards requests to the Remote MCP Server, and handles the Razorpay sign-in in your browser, returning to a `localhost` callback on your machine.
 
 `mcp-remote` needs Node.js, which includes `npx`:
 
@@ -143,7 +127,7 @@ VS Code (`.vscode/mcp.json`):
 }
 ```
 
-Other clients (`mcpServers` format):
+Cursor (Settings > MCP), Claude Desktop (`claude_desktop_config.json`) and other clients that use the `mcpServers` format:
 
 ```json
 {
