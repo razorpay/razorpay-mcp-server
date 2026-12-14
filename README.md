@@ -104,57 +104,73 @@ choco install nodejs
 npx --version
 ```
 
-### Authentication
+### Usage with Cursor
 
-The Remote MCP Server uses OAuth. The first time your MCP client connects, it opens a browser window where you sign in with your Razorpay account and approve access. The client stores the resulting access token and refreshes it on its own.
-
-Do not put your Razorpay API key or secret in your MCP client configuration. The Remote MCP Server refuses them (`401 Unauthorized`), and anything in a client's command line can be read by other processes on your machine.
-
-### Usage with Claude
-
-In Claude (desktop or web), go to **Settings > Connectors > Add custom connector** and enter:
-
-```
-https://mcp.razorpay.com/mcp
-```
-
-Then click **Connect** and sign in with Razorpay.
-
-- How to install Claude Desktop: [Link](https://claude.ai/download)
-
-### Usage with Cursor, VS Code and other MCP clients (via mcp-remote)
-
-IDEs such as Cursor and VS Code connect through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote). It runs on your machine, forwards requests to the Remote MCP Server, and handles the Razorpay sign-in in your browser, returning to a `localhost` callback on your machine.
-
-Always use the pinned version shown below. `npx` runs whatever version you name, so an unpinned `mcp-remote` would pick up any new release, including a compromised one, the next time your client starts. We bump this version after reviewing a release.
-
-VS Code (`.vscode/mcp.json`):
-
-```json
-{
-  "servers": {
-    "razorpay-remote": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote@0.18.3", "https://mcp.razorpay.com/mcp"]
-    }
-  }
-}
-```
-
-Cursor (Settings > MCP), Claude Desktop (`claude_desktop_config.json`) and other clients that use the `mcpServers` format:
+Inside your cursor settings in MCP, add this config.
 
 ```json
 {
   "mcpServers": {
     "rzp-mcp-server": {
       "command": "npx",
-      "args": ["-y", "mcp-remote@0.18.3", "https://mcp.razorpay.com/mcp"]
+      "args": [
+        "-y",
+        "mcp-remote@0.18.3",
+        "https://mcp.razorpay.com/mcp"
+      ]
+    }
+  }
+}
+```
+
+### Usage with Claude Desktop
+
+Add the following to your `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "rzp-mcp-server": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote@0.18.3",
+        "https://mcp.razorpay.com/mcp"
+      ]
+    }
+  }
+}
+```
+
+- Learn about how to configure MCP servers in Claude desktop: [Link](https://modelcontextprotocol.io/quickstart/user)
+- How to install Claude Desktop: [Link](https://claude.ai/download)
+
+### Usage with VS Code
+
+Add the following to your VS Code settings (JSON):
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "razorpay-remote": {
+        "command": "npx",
+        "args": [
+          "-y",
+          "mcp-remote@0.18.3",
+          "https://mcp.razorpay.com/mcp"
+        ]
+      }
     }
   }
 }
 ```
 
 Learn more about MCP servers in VS Code's [agent mode documentation](https://code.visualstudio.com/docs/copilot/chat/mcp-servers).
+
+## Authentication
+
+The Remote MCP Server uses OAuth. The first time you connect, a browser window opens where you sign in with your Razorpay account.
 
 ## Local MCP Server
 
