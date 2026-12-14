@@ -57,8 +57,12 @@ var stdioCmd = &cobra.Command{
 		// Get toolsets to enable from config
 		enabledToolsets := normalizeToolsets(viper.GetStringSlice("toolsets"))
 
-		// Get read-only mode from config
-		readOnly := viper.GetBool("read_only")
+		// Get read-only mode from config. An unrecognised value stops startup
+		// rather than silently registering the write tools.
+		readOnly, err := parseReadOnly(viper.GetString("read_only"))
+		if err != nil {
+			stdlog.Fatalf("failed to start stdio server: %v", err)
+		}
 
 		err = runStdioServer(ctx, obs, client, enabledToolsets, readOnly)
 		if err != nil {
