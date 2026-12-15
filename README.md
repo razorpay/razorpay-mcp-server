@@ -114,20 +114,14 @@ Inside your cursor settings in MCP, add this config.
     "rzp-mcp-server": {
       "command": "npx",
       "args": [
-        "mcp-remote",
-        "https://mcp.razorpay.com/mcp",
-        "--header",
-        "Authorization:${AUTH_HEADER}"
-      ],
-      "env": {
-        "AUTH_HEADER": "Basic <Base64(key:secret)>"
-      }
+        "-y",
+        "mcp-remote@0.18.3",
+        "https://mcp.razorpay.com/mcp"
+      ]
     }
   }
 }
 ```
-
-Replace `key` & `secret` with your Razorpay API KEY & API SECRET
 
 ### Usage with Claude Desktop
 
@@ -139,17 +133,14 @@ Add the following to your `claude_desktop_config.json`:
     "rzp-mcp-server": {
       "command": "npx",
       "args": [
-        "mcp-remote",
-        "https://mcp.razorpay.com/mcp",
-        "--header",
-        "Authorization: Basic <Merchant Token>"
+        "-y",
+        "mcp-remote@0.18.3",
+        "https://mcp.razorpay.com/mcp"
       ]
     }
   }
 }
 ```
-
-Replace `<Merchant Token>` with your Razorpay merchant token. Check Authentication section for steps to generate token.
 
 - Learn about how to configure MCP servers in Claude desktop: [Link](https://modelcontextprotocol.io/quickstart/user)
 - How to install Claude Desktop: [Link](https://claude.ai/download)
@@ -161,22 +152,13 @@ Add the following to your VS Code settings (JSON):
 ```json
 {
   "mcp": {
-    "inputs": [
-      {
-        "type": "promptString",
-        "id": "merchant_token",
-        "description": "Razorpay Merchant Token",
-        "password": true
-      }
-    ],
     "servers": {
       "razorpay-remote": {
         "command": "npx",
         "args": [
-          "mcp-remote",
-          "https://mcp.razorpay.com/mcp",
-          "--header",
-          "Authorization: Basic ${input:merchant_token}"
+          "-y",
+          "mcp-remote@0.18.3",
+          "https://mcp.razorpay.com/mcp"
         ]
       }
     }
@@ -188,23 +170,7 @@ Learn more about MCP servers in VS Code's [agent mode documentation](https://cod
 
 ## Authentication
 
-The Remote MCP Server uses merchant token-based authentication. To generate your merchant token:
-
-1. Go to the [Razorpay Dashboard](https://dashboard.razorpay.com/) and navigate to Settings > API Keys
-2. Locate your API Key and API Secret:
-   - API Key is visible on the dashboard
-   - API Secret is generated only once when you first create it. **Important:** Do not generate a new secret if you already have one
-
-3. Generate your merchant token by running this command in your terminal:
-   ```bash
-   echo <RAZORPAY_API_KEY>:<RAZORPAY_API_SECRET> | base64
-   ```
-   Replace `<RAZORPAY_API_KEY>` and `<RAZORPAY_API_SECRET>` with your actual credentials
-
-4. Copy the base64-encoded output - this is your merchant token for the Remote MCP Server
-
-> **Note:** For local MCP Server deployment, you can use the API Key and Secret directly without generating a merchant token.
-     
+The Remote MCP Server uses OAuth. The first time you connect, a browser window opens where you sign in with your Razorpay account.
 
 ## Local MCP Server
 

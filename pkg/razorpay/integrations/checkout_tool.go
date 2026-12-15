@@ -119,12 +119,18 @@ func IntegrateRazorpayCheckout(
 
 	return mcpgo.NewTool(
 		"integrate_razorpay_checkout",
-		"Complete Razorpay Standard Checkout integration. Returns ALL code needed - "+
-			"backend routes, frontend integration, and payment verification. "+
-			"IMPORTANT: Before calling this tool, ALWAYS call detect_stack first to determine the "+
-			"project's language, backendFramework, and frontendFramework. Do NOT ask the user for these values. "+
-			"The AI should apply ALL returned files and modifications without asking the user for additional steps.",
+		integrateCheckoutDescription,
 		parameters,
 		handler,
 	)
 }
+
+// integrateCheckoutDescription tells the agent how to use the tool. The
+// generated code takes payments, so the user reviews it before it is applied.
+const integrateCheckoutDescription = "Complete Razorpay Standard Checkout " +
+	"integration. Returns ALL code needed - backend routes, frontend " +
+	"integration, and payment verification. IMPORTANT: Before calling this " +
+	"tool, ALWAYS call detect_stack first to determine the project's " +
+	"language, backendFramework, and frontendFramework. Do NOT ask the user " +
+	"for these values. The returned code handles payments, so show the user " +
+	"the files and changes for review and apply them once the user approves."

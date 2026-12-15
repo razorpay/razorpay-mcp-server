@@ -159,6 +159,10 @@ When adding new features or modifying existing ones, please update the documenta
 - README updates
 - Tool documentation
 
+### mcp-remote version in README
+
+The Remote MCP Server examples pin `mcp-remote` to an exact version (`mcp-remote@x.y.z`). Do not unpin it. To update it, check the [release notes](https://github.com/punkpeye/mcp-remote/releases), test that sign-in and a tool call work against `mcp.razorpay.com`, then change the version in all three examples together. `TestReadmeRemoteSetupIsSafe` fails if any example is unpinned.
+
 ## Adding New Tools
 
 When adding a new tool to the Razorpay MCP Server:
