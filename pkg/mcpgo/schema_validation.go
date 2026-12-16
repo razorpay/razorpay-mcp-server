@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // toNumber reports the numeric value of v. Arguments that arrive over the
@@ -251,14 +252,18 @@ func checkString(
 		return nil
 	}
 	text := reflect.ValueOf(value).String()
+	// JSON Schema counts a string's length in characters, not bytes, and the
+	// limit is advertised to clients as such. "₹" is one character but three
+	// bytes, so len() would reject a receipt the schema allows.
+	length := utf8.RuneCountInString(text)
 
 	var problems []string
-	if minLength, ok := schema["minLength"].(int); ok && len(text) < minLength {
+	if minLength, ok := schema["minLength"].(int); ok && length < minLength {
 		problems = append(problems, fmt.Sprintf(
 			"%s must be at least %d characters", name, minLength,
 		))
 	}
-	if maxLength, ok := schema["maxLength"].(int); ok && len(text) > maxLength {
+	if maxLength, ok := schema["maxLength"].(int); ok && length > maxLength {
 		problems = append(problems, fmt.Sprintf(
 			"%s must be at most %d characters", name, maxLength,
 		))
