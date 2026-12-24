@@ -3,6 +3,7 @@ package razorpay
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	rzpsdk "github.com/razorpay/razorpay-go"
 
@@ -18,14 +19,15 @@ func CreatePaymentLink(
 	parameters := []mcpgo.ToolParameter{
 		mcpgo.WithNumber(
 			"amount",
-			mcpgo.Description("Amount to be paid using the link in paise (smallest "+
-				"currency unit). For INR: 100 paise = ₹1. Example: for ₹300, use 30000"),
+			mcpgo.Description("Amount to be paid using the link "+
+				amountUnitDesc+". "+amountExampleDesc),
 			mcpgo.Required(),
-			mcpgo.Min(100), // Minimum amount is 100 (1.00 in currency)
+			// INR-shaped floor so India is unchanged; rejects SGD amounts below 1.00.
+			mcpgo.Min(100),
 		),
 		mcpgo.WithString(
 			"currency",
-			mcpgo.Description("Three-letter ISO code for the currency (e.g., INR)"),
+			mcpgo.Description(currencyCodeDesc),
 			mcpgo.Required(),
 		),
 		mcpgo.WithString(
@@ -38,7 +40,9 @@ func CreatePaymentLink(
 		),
 		mcpgo.WithNumber(
 			"first_min_partial_amount",
-			mcpgo.Description("Minimum amount in paise that must be paid by the customer as the first partial payment. For INR: 100 paise = ₹1. Default value is 100."), // nolint:lll
+			mcpgo.Description("Minimum amount that must be paid by the "+
+				"customer as the first partial payment, "+amountUnitDesc+
+				". Default value is 100."),
 		),
 		mcpgo.WithNumber(
 			"expire_by",
@@ -117,7 +121,7 @@ func CreatePaymentLink(
 			ValidateAndAddOptionalBoolToPath(notify, "notify_email", "email").
 			ValidateAndAddOptionalBool(plCreateReq, "reminder_enable").
 			ValidateAndAddOptionalMap(plCreateReq, "notes").
-			ValidateAndAddOptionalString(plCreateReq, "callback_url").
+			ValidateAndAddOptionalCallbackURL(plCreateReq, "callback_url").
 			ValidateAndAddOptionalString(plCreateReq, "callback_method")
 
 		if result, err := validator.HandleErrorsIfAny(); result != nil {
@@ -160,7 +164,9 @@ func CreateUpiPaymentLink(
 	parameters := []mcpgo.ToolParameter{
 		mcpgo.WithNumber(
 			"amount",
-			mcpgo.Description("Amount to be paid using the link in paise (smallest currency unit). For INR: 100 paise = ₹1. Example: for ₹300, use 30000. Only accepted currency is INR"), // nolint:lll
+			mcpgo.Description("Amount to be paid using the link "+
+				amountUnitDesc+". "+amountExampleDesc+
+				". Only accepted currency is INR"),
 			mcpgo.Required(),
 			mcpgo.Min(100), // Minimum amount is 100 (1.00 in currency)
 		),
@@ -179,7 +185,9 @@ func CreateUpiPaymentLink(
 		),
 		mcpgo.WithNumber(
 			"first_min_partial_amount",
-			mcpgo.Description("Minimum amount in paise that must be paid by the customer as the first partial payment. For INR: 100 paise = ₹1. Default value is 100."), // nolint:lll
+			mcpgo.Description("Minimum amount that must be paid by the "+
+				"customer as the first partial payment, "+amountUnitDesc+
+				". Default value is 100."),
 		),
 		mcpgo.WithNumber(
 			"expire_by",
@@ -252,7 +260,7 @@ func CreateUpiPaymentLink(
 			ValidateAndAddOptionalBoolToPath(notify, "notify_email", "email").
 			ValidateAndAddOptionalBool(upiPlCreateReq, "reminder_enable").
 			ValidateAndAddOptionalMap(upiPlCreateReq, "notes").
-			ValidateAndAddOptionalString(upiPlCreateReq, "callback_url").
+			ValidateAndAddOptionalCallbackURL(upiPlCreateReq, "callback_url").
 			ValidateAndAddOptionalString(upiPlCreateReq, "callback_method")
 
 		if result, err := validator.HandleErrorsIfAny(); result != nil {
@@ -306,6 +314,7 @@ func FetchPaymentLink(
 			"payment_link_id",
 			mcpgo.Description("ID of the payment link to be fetched"+
 				"(ID should have a plink_ prefix)."),
+			mcpgo.Pattern(paymentLinkIDPattern),
 			mcpgo.Required(),
 		),
 	}
@@ -331,7 +340,8 @@ func FetchPaymentLink(
 
 		paymentLinkId := fields["payment_link_id"].(string)
 
-		paymentLink, err := client.PaymentLink.Fetch(paymentLinkId, nil, nil)
+		paymentLink, err := client.PaymentLink.Fetch(
+			url.PathEscape(paymentLinkId), nil, nil)
 		if err != nil {
 			return mcpgo.NewToolResultError(
 				formatErrorMessage("fetching payment link failed", err)), nil
@@ -361,6 +371,7 @@ func ResendPaymentLinkNotification(
 			"payment_link_id",
 			mcpgo.Description("ID of the payment link for which to send notification "+
 				"(ID should have a plink_ prefix)."), // nolint:lll
+			mcpgo.Pattern(paymentLinkIDPattern),
 			mcpgo.Required(),
 		),
 		mcpgo.WithString(
@@ -395,7 +406,8 @@ func ResendPaymentLinkNotification(
 		medium := fields["medium"].(string)
 
 		// Call the SDK function
-		response, err := client.PaymentLink.NotifyBy(paymentLinkId, medium, nil, nil)
+		response, err := client.PaymentLink.NotifyBy(
+			url.PathEscape(paymentLinkId), url.PathEscape(medium), nil, nil)
 		if err != nil {
 			return mcpgo.NewToolResultError(
 				fmt.Sprintf("sending notification failed: %s", err.Error())), nil
@@ -422,6 +434,7 @@ func UpdatePaymentLink(
 			"payment_link_id",
 			mcpgo.Description("ID of the payment link to update "+
 				"(ID should have a plink_ prefix)."),
+			mcpgo.Pattern(paymentLinkIDPattern),
 			mcpgo.Required(),
 		),
 		mcpgo.WithString(
@@ -482,7 +495,8 @@ func UpdatePaymentLink(
 		}
 
 		// Call the SDK function
-		paymentLink, err := client.PaymentLink.Update(paymentLinkId, plUpdateReq, nil)
+		paymentLink, err := client.PaymentLink.Update(
+			url.PathEscape(paymentLinkId), plUpdateReq, nil)
 		if err != nil {
 			return mcpgo.NewToolResultError(
 				fmt.Sprintf("updating payment link failed: %s", err.Error())), nil

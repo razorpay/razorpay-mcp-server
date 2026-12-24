@@ -21,12 +21,13 @@ func CreateRefund(
 				"needs to be refunded. ID should have a pay_ prefix."),
 			mcpgo.Required(),
 		),
-		mcpgo.WithNumber(
+		mcpgo.WithInteger(
 			"amount",
-			mcpgo.Description("Payment amount in paise (smallest currency unit). "+
-				"For INR: 100 paise = ₹1. Example: for ₹295, use 29500"),
+			mcpgo.Description("Payment amount "+amountUnitDesc+". "+
+				amountExampleDesc),
 			mcpgo.Required(),
-			mcpgo.Min(100), // Minimum amount is 100 (1.00 in currency)
+			// INR-shaped floor so India is unchanged; rejects SGD amounts below 1.00.
+			mcpgo.Min(100),
 		),
 		mcpgo.WithString(
 			"speed",
@@ -44,6 +45,13 @@ func CreateRefund(
 			mcpgo.Description("A unique identifier provided by you for "+
 				"your internal reference."),
 		),
+		mcpgo.WithString(
+			"idempotency_key",
+			mcpgo.Description("Unique key (e.g. a UUID) sent as the "+
+				"X-Refund-Idempotency header. Reuse the same key when "+
+				"retrying a refund request so that a timeout retry does "+
+				"not create a duplicate refund."),
+		),
 	}
 
 	handler := func(
@@ -58,21 +66,28 @@ func CreateRefund(
 
 		payload := make(map[string]interface{})
 		data := make(map[string]interface{})
+		headers := make(map[string]interface{})
 
 		validator := NewValidator(&r).
 			ValidateAndAddRequiredString(payload, "payment_id").
-			ValidateAndAddRequiredFloat(payload, "amount").
+			ValidateAndAddRequiredInt(payload, "amount").
 			ValidateAndAddOptionalString(data, "speed").
 			ValidateAndAddOptionalString(data, "receipt").
-			ValidateAndAddOptionalMap(data, "notes")
+			ValidateAndAddOptionalMap(data, "notes").
+			ValidateAndAddOptionalString(headers, "idempotency_key")
 
 		if result, err := validator.HandleErrorsIfAny(); result != nil {
 			return result, err
 		}
 
+		var extraHeaders map[string]string
+		if key, ok := headers["idempotency_key"].(string); ok && key != "" {
+			extraHeaders = map[string]string{"X-Refund-Idempotency": key}
+		}
+
 		refund, err := client.Payment.Refund(
 			payload["payment_id"].(string),
-			int(payload["amount"].(float64)), data, nil)
+			int(payload["amount"].(int64)), data, extraHeaders)
 		if err != nil {
 			return mcpgo.NewToolResultError(
 				formatErrorMessage("creating refund failed", err)), nil
@@ -84,8 +99,7 @@ func CreateRefund(
 	return mcpgo.NewTool(
 		"create_refund",
 		"Use this tool to create a normal refund for a payment. "+
-			"Amount should be in paise (smallest currency unit). "+
-			"For INR: 100 paise = ₹1. Example: for ₹295, use 29500",
+			"Amount should be "+amountUnitDesc+". "+amountExampleDesc,
 		parameters,
 		handler,
 	)

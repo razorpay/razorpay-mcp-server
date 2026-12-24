@@ -14,21 +14,51 @@ from django.conf import settings
 
 client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
 
+
+def get_order_amount_paise(request):
+    """Return (amount_in_paise, currency) for the cart this request belongs to.
+
+    The price MUST come from the server. Read it from the cart or order record
+    the project already has. Never read it from the request body: a shopper who
+    chooses the amount can pay 1 paise for any cart and still receive a valid
+    Razorpay signature, because the signature covers the order id and the
+    payment id, not the price.
+
+    Replace the body of this function with a lookup against the existing model,
+    for example:
+
+        cart = Cart.objects.get(user=request.user)
+        return int(cart.total * 100), 'INR'
+    """
+    raise NotImplementedError(
+        'get_order_amount_paise must read the amount from the server-side '
+        'cart or order record. See STEP 6a.'
+    )
+
+
 @csrf_exempt
 @require_POST
 def create_order(request):
     try:
-        data = json.loads(request.body)
-        amount = data.get('amount', 0)
+        # The request body is not trusted for the price. See the docstring.
+        amount_paise, currency = get_order_amount_paise(request)
 
-        if amount <= 0:
+        if amount_paise <= 0:
             return JsonResponse({'success': False, 'error': 'Invalid amount'}, status=400)
 
         order = client.order.create({
-            'amount': int(amount * 100),  # Convert to paise
-            'currency': data.get('currency', 'INR'),
-            'receipt': data.get('receipt', f'receipt_{int(time.time())}'),
+            'amount': amount_paise,
+            'currency': currency,
+            'receipt': f'receipt_{int(time.time())}',
         })
+
+        # Remember what the server asked for, so that verify_payment can check
+        # what was actually paid against it.
+        request.session['razorpay_pending'] = {
+            'order_id': order['id'],
+            'amount': order['amount'],
+            'currency': order['currency'],
+        }
 
         return JsonResponse({
             'success': True,
@@ -52,12 +82,43 @@ def verify_payment(request):
         if not all([razorpay_order_id, razorpay_payment_id, razorpay_signature]):
             return JsonResponse({'success': False, 'error': 'Missing payment details'}, status=400)
 
+        # Only an order this session created can be checked, because only then
+        # is the expected amount known.
+        pending = request.session.get('razorpay_pending')
+        if not pending or pending['order_id'] != razorpay_order_id:
+            return JsonResponse({'success': False, 'error': 'Unknown order'}, status=400)
+
         # Use Razorpay SDK to verify signature
         client.utility.verify_payment_signature({
             'razorpay_order_id': razorpay_order_id,
             'razorpay_payment_id': razorpay_payment_id,
             'razorpay_signature': razorpay_signature,
         })
+
+        # A valid signature proves the payment belongs to that order. It does
+        # not prove how much was paid, so ask Razorpay what was actually paid
+        # and compare it with what the server asked for.
+        payment = client.payment.fetch(razorpay_payment_id)
+
+        if (payment['order_id'] != razorpay_order_id
+                or int(payment['amount']) != int(pending['amount'])
+                or payment['currency'] != pending['currency']
+                or payment['status'] not in ('authorized', 'captured')):
+            return JsonResponse({'success': False, 'error': 'Payment does not match the order'}, status=400)
+
+        # Single use: the pending record cannot be replayed against a second
+        # order.
+        request.session.pop('razorpay_pending', None)
+
+        # Remember the verified payment so the checkout view can trust it. The
+        # amount travels with it so the checkout view can compare it with the
+        # order total.
+        request.session['razorpay_verified'] = {
+            'order_id': razorpay_order_id,
+            'payment_id': razorpay_payment_id,
+            'amount': int(payment['amount']),
+            'currency': payment['currency'],
+        }
 
         return JsonResponse({
             'success': True,
@@ -129,7 +190,7 @@ urlpatterns = [
 The "Files" section above contains TESTED, WORKING code. Use it as your primary source.
 You MAY use your knowledge to integrate it properly with the existing project.
 You MUST NOT replace the provided code with generic boilerplate.
-You MUST NOT create new models or run migrations - the project already has what it needs.
+You MUST NOT create new models. You MAY add razorpay_order_id / razorpay_payment_id fields to the existing Order model and run migrations so payments can be reconciled.
 You MUST complete everything - no "Next Steps" for the user.
 
 ═══════════════════════════════════════════════════════════════════════════════
@@ -138,7 +199,7 @@ You MUST complete everything - no "Next Steps" for the user.
 - DO NOT delete or revert existing files/code - you are ADDING to the project
 - DO NOT create Order model or PaymentOrder model (project already has Order model)
 - DO NOT create razorpay_checkout.html (modify EXISTING checkout template instead)
-- DO NOT run migrations unless model has no razorpay choice yet
+- DO run migrations when adding razorpay choice or payment id fields to the Order model
 - DO NOT hardcode keys like "YOUR_KEY_ID" (use os.environ.get())
 
 ═══════════════════════════════════════════════════════════════════════════════
@@ -201,11 +262,44 @@ Create .env in project root with the ACTUAL keys provided:
 **STEP 5: UPDATE main urls.py**
 Add: path('api/razorpay/', include('razorpay_payments.urls'))
 
-**STEP 6: UPDATE orders/views.py (MINIMAL CHANGE)**
+**STEP 6a: IMPLEMENT get_order_amount_paise IN razorpay_payments/views.py (REQUIRED)**
+The provided views.py ships this function as a stub that raises NotImplementedError.
+You MUST replace its body with a lookup against the project's existing cart or order
+model. Read the project's models first, then return the total in the smallest currency
+unit together with the currency, for example:
+  def get_order_amount_paise(request):
+      cart = Cart.objects.get(user=request.user)
+      return int(cart.total * 100), 'INR'
+NEVER take the amount from the request body. The Razorpay signature covers the order id
+and the payment id, not the price, so a shopper who chooses the amount can pay 1 paise
+for any cart and still produce a signature that verifies.
+Leave the stub raising if you genuinely cannot find the cart total. A broken order
+endpoint is recoverable. An endpoint that lets a shopper set the price is not.
+
+**STEP 6: UPDATE orders/views.py (SERVER-SIDE VERIFICATION REQUIRED)**
+NEVER mark an order paid based on client-controlled input such as payment_method.
+verify_payment (already provided) checks the signature, then asks Razorpay what was
+actually paid and compares it with what the server asked for. It stores the result in
+request.session['razorpay_verified'], including the amount.
 Find the checkout view, add before order.save():
   order.payment_method = request.POST.get('payment_method', 'cod')
   if order.payment_method == 'razorpay':
-      order.payment_status = 'paid'
+      verified = request.session.pop('razorpay_verified', None)
+      posted_payment_id = request.POST.get('razorpay_payment_id')
+      expected_paise = int(order.total_amount * 100)  # use THIS order's server-side total
+      if (verified
+              and verified['payment_id'] == posted_payment_id
+              and verified['amount'] == expected_paise):
+          order.payment_status = 'paid'
+          # Persist ids (add fields to the Order model if missing) for reconciliation/refunds
+          order.razorpay_order_id = verified['order_id']
+          order.razorpay_payment_id = verified['payment_id']
+      # otherwise leave payment_status as-is (pending); never default to 'paid'
+Replace order.total_amount with whatever field holds this order's total. The amount
+comparison is what stops a payment made for a cheap order being applied to an expensive
+one. Without it, a shopper can pay once for a 1 rupee order and reuse that payment id.
+The checkout form MUST include a hidden input named razorpay_payment_id, set from
+the paymentId returned to the onSuccess callback BEFORE the form is submitted.
 
 **STEP 6b: CHECK orders/models.py FOR PAYMENT_METHOD_CHOICES**
 If the Order model has PAYMENT_METHOD_CHOICES, add ('razorpay', 'Razorpay') to it:
@@ -213,6 +307,7 @@ If the Order model has PAYMENT_METHOD_CHOICES, add ('razorpay', 'Razorpay') to i
       ('cod', 'Cash on Delivery'),
       ('razorpay', 'Razorpay'),  # <-- ADD THIS
   ]
+Add razorpay_order_id and razorpay_payment_id CharField(max_length=64, blank=True, default='') to the Order model if absent.
 Then run: ./venv/bin/python manage.py makemigrations && ./venv/bin/python manage.py migrate
 
 **STEP 7: CREATE static/js/razorpay.js**
@@ -250,7 +345,7 @@ CRITICAL RULES:
 ⛔ FORBIDDEN - NEVER DO THESE:
 ═══════════════════════════════════════════════════════════════════════════════
 ❌ NEVER create Order/PaymentOrder models - project already has Order model
-❌ NEVER run makemigrations or migrate - NO DATABASE CHANGES NEEDED
+❌ NEVER skip the migration for razorpay_order_id / razorpay_payment_id fields on the existing Order model
 ❌ NEVER create razorpay_checkout.html - modify EXISTING templates/orders/checkout.html
 ❌ NEVER create a separate payment page - ADD Razorpay option to existing checkout
 ❌ NEVER hardcode "YOUR_KEY_ID" or "your_key_secret" - use os.environ.get()
@@ -263,7 +358,9 @@ CRITICAL RULES:
 ❌ NEVER add form inputs OUTSIDE <form> - radios/hidden fields must be INSIDE to be submitted
 ❌ NEVER reference elements without checking they exist - READ the template first!
 ❌ NEVER use {% static %} without {% load static %} at the top of the template
-❌ NEVER set order.razorpay_payment_id - this field doesn't exist on the model
+❌ NEVER mark an order paid without verifying the Razorpay signature server-side
+❌ NEVER read the payment amount from the request body - get it from the cart/order on the server
+❌ NEVER mark an order paid without checking that the amount paid equals THIS order's total
 ❌ NEVER break the existing COD payment flow - both options must work
 ❌ NEVER delete or revert existing files - you are ADDING integration, not replacing
 ❌ NEVER create Django order BEFORE Razorpay payment - payment must happen FIRST
@@ -280,6 +377,8 @@ FINAL CHECKLIST - ALL MUST BE YES:
 ✅ Did you create static/js/razorpay.js?
 ✅ Did you MODIFY templates/orders/checkout.html (not create a new template)?
 ✅ Did you add payment method radio buttons to the EXISTING checkout form?
+✅ Did you implement get_order_amount_paise against the real cart/order model?
+✅ Does the checkout view compare verified['amount'] with this order's total before marking it paid?
 ✅ Does the existing COD flow still work?
 
 If ANY answer is NO, GO BACK AND FIX IT NOW.` + getFrontendWiringInstructions(frontend),
@@ -300,19 +399,43 @@ load_dotenv()
 app = Flask(__name__)
 client = razorpay.Client(auth=(os.environ['RAZORPAY_KEY_ID'], os.environ['RAZORPAY_KEY_SECRET']))
 
+def get_order_amount():
+    """Return (amount_in_subunits, currency, reference) for the current cart.
+
+    The price MUST come from the server. Read it from the cart or order record
+    this project already has. Never read it from the request body: the Razorpay
+    signature covers the order id and the payment id, not the price, so a
+    shopper who chooses the amount can pay 1 paise for any cart and still
+    produce a signature that verifies.
+
+    reference is this project's own cart or order id. It travels to Razorpay as
+    the receipt and comes back from /verify, which is how a payment is bound to
+    the record it paid for.
+
+    Replace the body with a real lookup, for example:
+
+        cart = Cart.query.filter_by(user_id=current_user.id).one()
+        return int(cart.total * 100), 'INR', str(cart.id)
+    """
+    raise NotImplementedError(
+        'get_order_amount must read the amount from the server-side cart or '
+        'order record. See the integration instructions.'
+    )
+
+
 @app.route('/api/razorpay/order', methods=['POST'])
 def create_order():
     try:
-        data = request.get_json()
-        amount = data.get('amount', 0)
+        # The request body is not trusted for the price. See the docstring.
+        amount_subunits, currency, reference = get_order_amount()
 
-        if amount <= 0:
+        if amount_subunits <= 0:
             return jsonify({'success': False, 'error': 'Invalid amount'}), 400
 
         order = client.order.create({
-            'amount': int(amount * 100),
-            'currency': data.get('currency', 'INR'),
-            'receipt': data.get('receipt', f'receipt_{int(time.time())}'),
+            'amount': amount_subunits,
+            'currency': currency,
+            'receipt': reference,
         })
 
         return jsonify({
@@ -343,14 +466,37 @@ def verify_payment():
             'razorpay_signature': razorpay_signature,
         })
 
-        return jsonify({'success': True, 'paymentId': razorpay_payment_id, 'orderId': razorpay_order_id})
+        # A valid signature proves which order was paid, not how much. Ask
+        # Razorpay what was actually paid and compare it with the order the
+        # server created.
+        payment = client.payment.fetch(razorpay_payment_id)
+        order = client.order.fetch(razorpay_order_id)
+
+        if (payment['order_id'] != razorpay_order_id
+                or payment['status'] not in ('authorized', 'captured')
+                or int(payment['amount']) != int(order['amount'])
+                or payment['currency'] != order['currency']):
+            return jsonify({'success': False, 'error': 'Payment does not match the order'}), 400
+
+        # reference is the receipt set by create_order. The caller must check
+        # it against the record it is about to mark paid.
+        return jsonify({
+            'success': True,
+            'paymentId': razorpay_payment_id,
+            'orderId': razorpay_order_id,
+            'reference': order.get('receipt'),
+            'amount': int(order['amount']),
+            'currency': order['currency'],
+        })
     except razorpay.errors.SignatureVerificationError:
         return jsonify({'success': False, 'error': 'Invalid signature'}), 400
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    # Never enable the Werkzeug debugger on a reachable host: it exposes an
+    # interactive Python console.
+    app.run(debug=False)
 `
 
 	return IntegrateCheckoutOutput{
@@ -404,11 +550,34 @@ CRITICAL INSTRUCTIONS - FOLLOW THESE EXACT STEPS:
 - Add script tag in template
 - Modify checkout to call initiateRazorpayPayment() before submitting
 
+**STEP 5: IMPLEMENT get_order_amount (REQUIRED)**
+The provided code ships get_order_amount as a stub that raises NotImplementedError.
+You MUST replace its body with a lookup against the project's existing cart or order
+model. Read the project's models first, then return the total in the smallest currency
+unit, the currency, and a reference that identifies the record being paid for:
+  def get_order_amount():
+      cart = Cart.query.filter_by(user_id=current_user.id).one()
+      return int(cart.total * 100), 'INR', str(cart.id)
+NEVER take the amount from the request body. The Razorpay signature covers the order id
+and the payment id, not the price, so a shopper who chooses the amount can pay 1 paise
+for any cart and still produce a signature that verifies.
+Leave the stub raising if you genuinely cannot find the cart total. A broken order
+endpoint is recoverable. An endpoint that lets a shopper set the price is not.
+
+**STEP 6: BIND THE PAYMENT TO THE RECORD IT PAID FOR**
+/verify now returns reference, amount and currency, read back from the order Razorpay
+holds. Mark a record paid only when BOTH of these hold:
+  - reference equals the id of the record you are about to mark paid
+  - amount equals that record's own server-side total
+Without the amount check, a payment made for a cheap order can be applied to an
+expensive one. Store the payment id and order id alongside the record for reconciliation.
+
 ═══════════════════════════════════════════════════════════════════════════════
 ⛔ FORBIDDEN - DO NOT DO ANY OF THESE:
 ═══════════════════════════════════════════════════════════════════════════════
-❌ NEVER modify database models - the integration works without adding fields
-❌ NEVER run migrations - they cause conflicts and are not needed
+❌ NEVER read the payment amount from the request body - get it from the cart on the server
+❌ NEVER mark a record paid without checking reference AND amount from /verify
+❌ NEVER leave get_order_amount raising NotImplementedError if the cart total is findable
 ❌ DO NOT delete the .env file
 ❌ DO NOT use bare except: - catch specific exceptions
 
@@ -418,6 +587,8 @@ FINAL CHECKLIST:
 ✅ Did you run pip install razorpay python-dotenv?
 ✅ Did you add dependencies to requirements.txt?
 ✅ Did you create razorpay_routes.py?
+✅ Did you implement get_order_amount against the real cart/order model?
+✅ Does your checkout code check BOTH reference and amount from /verify?
 ✅ Did you register routes at TOP LEVEL in app.py (not inside any handler)?
 ✅ Did you create .env file with actual keys?
 
@@ -431,8 +602,7 @@ func getFastAPIIntegration(frontend FrontendIntegration) IntegrateCheckoutOutput
 	routerCode := `import os
 import time
 import razorpay
-from typing import Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
@@ -441,25 +611,49 @@ load_dotenv()
 router = APIRouter(prefix="/api/razorpay")
 client = razorpay.Client(auth=(os.environ['RAZORPAY_KEY_ID'], os.environ['RAZORPAY_KEY_SECRET']))
 
-class OrderRequest(BaseModel):
-    amount: float
-    currency: str = "INR"
-    receipt: Optional[str] = None
-
 class VerifyRequest(BaseModel):
     razorpay_order_id: str
     razorpay_payment_id: str
     razorpay_signature: str
 
+
+def get_order_amount(request: Request):
+    """Return (amount_in_subunits, currency, reference) for the current cart.
+
+    The price MUST come from the server. Read it from the cart or order record
+    this project already has. Never read it from the request body: the Razorpay
+    signature covers the order id and the payment id, not the price, so a
+    shopper who chooses the amount can pay 1 paise for any cart and still
+    produce a signature that verifies.
+
+    reference is this project's own cart or order id. It travels to Razorpay as
+    the receipt and comes back from /verify, which is how a payment is bound to
+    the record it paid for.
+
+    Replace the body with a real lookup, for example:
+
+        cart = await get_cart_for(request)
+        return int(cart.total * 100), 'INR', str(cart.id)
+    """
+    raise NotImplementedError(
+        'get_order_amount must read the amount from the server-side cart or '
+        'order record. See the integration instructions.'
+    )
+
+
 @router.post("/order")
-async def create_order(req: OrderRequest):
-    if req.amount <= 0:
-        raise HTTPException(status_code=400, detail="Invalid amount")
+async def create_order(request: Request):
     try:
+        # The request body is not trusted for the price. See the docstring.
+        amount_subunits, currency, reference = get_order_amount(request)
+
+        if amount_subunits <= 0:
+            raise HTTPException(status_code=400, detail="Invalid amount")
+
         order = client.order.create({
-            'amount': int(req.amount * 100),
-            'currency': req.currency,
-            'receipt': req.receipt or f'receipt_{int(time.time())}',
+            'amount': amount_subunits,
+            'currency': currency,
+            'receipt': reference,
         })
         return {
             'success': True,
@@ -468,6 +662,8 @@ async def create_order(req: OrderRequest):
             'currency': order['currency'],
             'keyId': os.environ['RAZORPAY_KEY_ID'],
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -480,7 +676,29 @@ async def verify_payment(req: VerifyRequest):
             'razorpay_payment_id': req.razorpay_payment_id,
             'razorpay_signature': req.razorpay_signature,
         })
-        return {'success': True, 'paymentId': req.razorpay_payment_id, 'orderId': req.razorpay_order_id}
+
+        # A valid signature proves which order was paid, not how much. Ask
+        # Razorpay what was actually paid and compare it with the order the
+        # server created.
+        payment = client.payment.fetch(req.razorpay_payment_id)
+        order = client.order.fetch(req.razorpay_order_id)
+
+        if (payment['order_id'] != req.razorpay_order_id
+                or payment['status'] not in ('authorized', 'captured')
+                or int(payment['amount']) != int(order['amount'])
+                or payment['currency'] != order['currency']):
+            raise HTTPException(status_code=400, detail="Payment does not match the order")
+
+        # reference is the receipt set by create_order. The caller must check
+        # it against the record it is about to mark paid.
+        return {
+            'success': True,
+            'paymentId': req.razorpay_payment_id,
+            'orderId': req.razorpay_order_id,
+            'reference': order.get('receipt'),
+            'amount': int(order['amount']),
+            'currency': order['currency'],
+        }
     except razorpay.errors.SignatureVerificationError:
         raise HTTPException(status_code=400, detail="Invalid signature")
 `
@@ -537,11 +755,34 @@ CRITICAL INSTRUCTIONS - FOLLOW THESE EXACT STEPS:
 - Ensure StaticFiles mount exists
 - Modify checkout to call initiateRazorpayPayment() before submitting
 
+**STEP 5: IMPLEMENT get_order_amount (REQUIRED)**
+The provided code ships get_order_amount as a stub that raises NotImplementedError.
+You MUST replace its body with a lookup against the project's existing cart or order
+model. Read the project's models first, then return the total in the smallest currency
+unit, the currency, and a reference that identifies the record being paid for:
+  def get_order_amount():
+      cart = Cart.query.filter_by(user_id=current_user.id).one()
+      return int(cart.total * 100), 'INR', str(cart.id)
+NEVER take the amount from the request body. The Razorpay signature covers the order id
+and the payment id, not the price, so a shopper who chooses the amount can pay 1 paise
+for any cart and still produce a signature that verifies.
+Leave the stub raising if you genuinely cannot find the cart total. A broken order
+endpoint is recoverable. An endpoint that lets a shopper set the price is not.
+
+**STEP 6: BIND THE PAYMENT TO THE RECORD IT PAID FOR**
+/verify now returns reference, amount and currency, read back from the order Razorpay
+holds. Mark a record paid only when BOTH of these hold:
+  - reference equals the id of the record you are about to mark paid
+  - amount equals that record's own server-side total
+Without the amount check, a payment made for a cheap order can be applied to an
+expensive one. Store the payment id and order id alongside the record for reconciliation.
+
 ═══════════════════════════════════════════════════════════════════════════════
 ⛔ FORBIDDEN - DO NOT DO ANY OF THESE:
 ═══════════════════════════════════════════════════════════════════════════════
-❌ NEVER modify database models - the integration works without adding fields
-❌ NEVER run migrations - they cause conflicts and are not needed
+❌ NEVER read the payment amount from the request body - get it from the cart on the server
+❌ NEVER mark a record paid without checking reference AND amount from /verify
+❌ NEVER leave get_order_amount raising NotImplementedError if the cart total is findable
 ❌ DO NOT delete the .env file
 ❌ DO NOT use bare except: - catch specific exceptions
 
@@ -551,6 +792,8 @@ FINAL CHECKLIST:
 ✅ Did you run pip install razorpay python-dotenv?
 ✅ Did you add dependencies to requirements.txt?
 ✅ Did you create routers/razorpay.py?
+✅ Did you implement get_order_amount against the real cart/order model?
+✅ Does your checkout code check BOTH reference and amount from /verify?
 ✅ Did you include router at TOP LEVEL in main.py (not inside any handler)?
 ✅ Did you create .env file with actual keys?
 

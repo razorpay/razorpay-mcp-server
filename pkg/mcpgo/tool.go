@@ -6,6 +6,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/razorpay/razorpay-mcp-server/pkg/region"
 )
 
 // ToolHandler handles tool calls
@@ -30,6 +32,12 @@ type ToolResult struct {
 type Tool interface {
 	// internal method to convert to mcp's ServerTool
 	toMCPServerTool() server.ServerTool
+
+	// GetName returns the tool name used by region and toolset filters
+	GetName() string
+
+	// ApplyProfile localizes the tool and binds its default region profile
+	ApplyProfile(p region.Profile)
 
 	// GetHandler internal method for fetching the underlying handler
 	GetHandler() ToolHandler
@@ -230,6 +238,7 @@ type mark3labsToolImpl struct {
 	handler     ToolHandler
 	parameters  []ToolParameter
 	isReadOnly  bool
+	profiled    bool
 }
 
 // NewTool creates a new tool with the given
@@ -242,9 +251,24 @@ func NewTool(
 	return &mark3labsToolImpl{
 		name:        name,
 		description: description,
-		handler:     handler,
-		parameters:  parameters,
+		// Wrap once here so both the registered server tool and GetHandler
+		// enforce the declared schema. The MCP transport does not.
+		handler:    withSchemaValidation(parameters, handler),
+		parameters: parameters,
 	}
+}
+
+// WithInteger adds an integer parameter. Use it for money, which is always a
+// whole number of the smallest currency unit, and for counts.
+func WithInteger(name string, opts ...PropertyOption) ToolParameter {
+	param := ToolParameter{
+		Name:   name,
+		Schema: map[string]interface{}{"type": "integer"},
+	}
+	for _, opt := range opts {
+		opt(param.Schema)
+	}
+	return param
 }
 
 // addNumberPropertyOptions adds number-specific options to the property options
@@ -433,6 +457,51 @@ func (t *mark3labsToolImpl) GetHandler() ToolHandler {
 // SetReadOnly sets whether this tool is read-only for annotation purposes
 func (t *mark3labsToolImpl) SetReadOnly(readOnly bool) {
 	t.isReadOnly = readOnly
+}
+
+// GetName returns the tool name
+func (t *mark3labsToolImpl) GetName() string {
+	return t.name
+}
+
+// Localize rewrites every tool and parameter description, nested ones included.
+func (t *mark3labsToolImpl) Localize(fn func(string) string) {
+	t.description = fn(t.description)
+	for _, p := range t.parameters {
+		localizeSchema(p.Schema, fn)
+	}
+}
+
+// ApplyProfile localizes for p and defaults the handler's ctx profile to p.
+func (t *mark3labsToolImpl) ApplyProfile(p region.Profile) {
+	if t.profiled {
+		return
+	}
+	t.profiled = true
+	t.Localize(p.Localize)
+	next := t.handler
+	t.handler = func(ctx context.Context, r CallToolRequest) (*ToolResult, error) {
+		if _, ok := region.Lookup(ctx); !ok {
+			ctx = region.WithProfile(ctx, p)
+		}
+		return next(ctx, r)
+	}
+}
+
+func localizeSchema(schema map[string]interface{}, fn func(string) string) {
+	if desc, ok := schema["description"].(string); ok {
+		schema["description"] = fn(desc)
+	}
+	if props, ok := schema["properties"].(map[string]interface{}); ok {
+		for _, prop := range props {
+			if s, ok := prop.(map[string]interface{}); ok {
+				localizeSchema(s, fn)
+			}
+		}
+	}
+	if items, ok := schema["items"].(map[string]interface{}); ok {
+		localizeSchema(items, fn)
+	}
 }
 
 // toMCPServerTool converts our Tool to mcp's ServerTool

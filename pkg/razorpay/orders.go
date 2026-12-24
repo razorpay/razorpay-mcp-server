@@ -3,6 +3,7 @@ package razorpay
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	rzpsdk "github.com/razorpay/razorpay-go"
 
@@ -16,17 +17,18 @@ func CreateOrder(
 	client *rzpsdk.Client,
 ) mcpgo.Tool {
 	parameters := []mcpgo.ToolParameter{
-		mcpgo.WithNumber(
+		mcpgo.WithInteger(
 			"amount",
-			mcpgo.Description("Payment amount in paise (smallest currency sub-unit). "+
-				"For INR: 100 paise = ₹1. Example: for ₹295, use 29500"),
+			mcpgo.Description("Payment amount "+amountUnitDesc+". "+
+				amountExampleDesc),
 			mcpgo.Required(),
-			mcpgo.Min(100), // Minimum amount is 100 (1.00 in currency)
+			// INR-shaped floor so India is unchanged; rejects SGD amounts below 1.00.
+			mcpgo.Min(100),
 		),
 		mcpgo.WithString(
 			"currency",
 			mcpgo.Description("ISO code for the currency "+
-				"(e.g., INR, USD, SGD)"),
+				"(e.g., {{currency}})"),
 			mcpgo.Required(),
 			mcpgo.Pattern("^[A-Z]{3}$"), // ISO currency codes are 3 uppercase letters
 		),
@@ -47,10 +49,11 @@ func CreateOrder(
 			mcpgo.Description("Whether the customer can make partial payments"),
 			mcpgo.DefaultValue(false),
 		),
-		mcpgo.WithNumber(
+		mcpgo.WithInteger(
 			"first_payment_min_amount",
-			mcpgo.Description("Minimum amount in paise for first partial "+
-				"payment (only if partial_payment is true). For INR: 100 paise = ₹1"),
+			mcpgo.Description("Minimum amount for the first partial "+
+				"payment (only if partial_payment is true), "+amountUnitDesc),
+			// INR-shaped floor so India is unchanged; rejects SGD amounts below 1.00.
 			mcpgo.Min(100),
 		),
 		mcpgo.WithArray(
@@ -69,7 +72,7 @@ func CreateOrder(
 					},
 					"amount": map[string]interface{}{
 						"type":        "number",
-						"description": "Amount to transfer in paise (currency subunits). For INR: 100 paise = ₹1", //nolint:lll
+						"description": "Amount to transfer " + amountUnitDesc,
 						"minimum":     1,
 					},
 					"currency": map[string]interface{}{
@@ -99,7 +102,7 @@ func CreateOrder(
 			"token",
 			mcpgo.Description("Token object for mandate orders. "+
 				"REQUIRED for mandate orders. Must contain: max_amount "+
-				"(positive number in paise, maximum debit amount - For INR: 100 paise = ₹1), frequency "+ //nolint:lll
+				"(positive number, maximum debit amount "+amountUnitDesc+"), frequency "+ //nolint:lll
 				"(as_presented/monthly/one_time/yearly/weekly/daily), "+
 				"type='single_block_multiple_debit' (only supported type), "+
 				"and optionally expire_at (Unix timestamp, defaults to today+60days). "+
@@ -121,7 +124,7 @@ func CreateOrder(
 		payload := make(map[string]interface{})
 
 		validator := NewValidator(&r).
-			ValidateAndAddRequiredFloat(payload, "amount").
+			ValidateAndAddRequiredInt(payload, "amount").
 			ValidateAndAddRequiredString(payload, "currency").
 			ValidateAndAddOptionalString(payload, "receipt").
 			ValidateAndAddOptionalMap(payload, "notes").
@@ -133,7 +136,7 @@ func CreateOrder(
 
 		// Add first_payment_min_amount only if partial_payment is true
 		if payload["partial_payment"] == true {
-			validator.ValidateAndAddOptionalFloat(payload, "first_payment_min_amount")
+			validator.ValidateAndAddOptionalInt(payload, "first_payment_min_amount")
 		}
 
 		if result, err := validator.HandleErrorsIfAny(); result != nil {
@@ -161,14 +164,14 @@ func CreateOrder(
 			"amount, currency, method='upi', customer_id (starts with 'cust_'), "+
 			"and token object. "+
 			"\n\nThe token object is required for mandate orders and must contain: "+
-			"max_amount (positive number in paise - For INR: 100 paise = ₹1), frequency "+ //nolint:lll
+			"max_amount (positive number "+amountUnitDesc+"), frequency "+ //nolint:lll
 			"(as_presented/monthly/one_time/yearly/weekly/daily), "+
 			"type='single_block_multiple_debit', and optionally expire_at "+
 			"(defaults to today+60days). "+
 			"\n\nIMPORTANT: When token.type is 'single_block_multiple_debit', "+
 			"the method MUST be 'upi'. "+
 			"\n\nExample mandate order payload: "+
-			`{"amount": 100, "currency": "INR", "method": "upi", `+
+			`{"amount": 100, "currency": "{{currency}}", "method": "upi", `+
 			`"customer_id": "cust_abc123", `+
 			`"token": {"max_amount": 100, "frequency": "as_presented", `+
 			`"type": "single_block_multiple_debit"}, `+
@@ -187,6 +190,7 @@ func FetchOrder(
 		mcpgo.WithString(
 			"order_id",
 			mcpgo.Description("Unique identifier of the order to be retrieved"),
+			mcpgo.Pattern(orderIDPattern),
 			mcpgo.Required(),
 		),
 	}
@@ -210,7 +214,8 @@ func FetchOrder(
 			return result, err
 		}
 
-		order, err := client.Order.Fetch(payload["order_id"].(string), nil, nil)
+		order, err := client.Order.Fetch(
+			url.PathEscape(payload["order_id"].(string)), nil, nil)
 		if err != nil {
 			return mcpgo.NewToolResultError(
 				formatErrorMessage("fetching order failed", err),
@@ -340,6 +345,7 @@ func FetchOrderPayments(
 			mcpgo.Description(
 				"Unique identifier of the order for which payments should"+
 					" be retrieved. Order id should start with `order_`"),
+			mcpgo.Pattern(orderIDPattern),
 			mcpgo.Required(),
 		),
 	}
@@ -366,7 +372,7 @@ func FetchOrderPayments(
 		// Fetch payments for the order using Razorpay SDK
 		// Note: Using the Order.Payments method from SDK
 		orderID := orderPaymentsReq["order_id"].(string)
-		payments, err := client.Order.Payments(orderID, nil, nil)
+		payments, err := client.Order.Payments(url.PathEscape(orderID), nil, nil)
 		if err != nil {
 			return mcpgo.NewToolResultError(
 				formatErrorMessage("fetching payments for order failed", err),
@@ -396,6 +402,7 @@ func UpdateOrder(
 			"order_id",
 			mcpgo.Description("Unique identifier of the order which "+
 				"needs to be updated. ID should have an order_ prefix."),
+			mcpgo.Pattern(orderIDPattern),
 			mcpgo.Required(),
 		),
 		mcpgo.WithObject(
@@ -430,7 +437,7 @@ func UpdateOrder(
 		data["notes"] = orderUpdateReq["notes"]
 		orderID := orderUpdateReq["order_id"].(string)
 
-		order, err := client.Order.Update(orderID, data, nil)
+		order, err := client.Order.Update(url.PathEscape(orderID), data, nil)
 		if err != nil {
 			return mcpgo.NewToolResultError(
 				fmt.Sprintf("updating order failed: %s", err.Error())), nil

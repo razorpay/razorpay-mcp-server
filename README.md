@@ -114,20 +114,14 @@ Inside your cursor settings in MCP, add this config.
     "rzp-mcp-server": {
       "command": "npx",
       "args": [
-        "mcp-remote",
-        "https://mcp.razorpay.com/mcp",
-        "--header",
-        "Authorization:${AUTH_HEADER}"
-      ],
-      "env": {
-        "AUTH_HEADER": "Basic <Base64(key:secret)>"
-      }
+        "-y",
+        "mcp-remote@0.18.3",
+        "https://mcp.razorpay.com/mcp"
+      ]
     }
   }
 }
 ```
-
-Replace `key` & `secret` with your Razorpay API KEY & API SECRET
 
 ### Usage with Claude Desktop
 
@@ -139,17 +133,14 @@ Add the following to your `claude_desktop_config.json`:
     "rzp-mcp-server": {
       "command": "npx",
       "args": [
-        "mcp-remote",
-        "https://mcp.razorpay.com/mcp",
-        "--header",
-        "Authorization: Basic <Merchant Token>"
+        "-y",
+        "mcp-remote@0.18.3",
+        "https://mcp.razorpay.com/mcp"
       ]
     }
   }
 }
 ```
-
-Replace `<Merchant Token>` with your Razorpay merchant token. Check Authentication section for steps to generate token.
 
 - Learn about how to configure MCP servers in Claude desktop: [Link](https://modelcontextprotocol.io/quickstart/user)
 - How to install Claude Desktop: [Link](https://claude.ai/download)
@@ -161,22 +152,13 @@ Add the following to your VS Code settings (JSON):
 ```json
 {
   "mcp": {
-    "inputs": [
-      {
-        "type": "promptString",
-        "id": "merchant_token",
-        "description": "Razorpay Merchant Token",
-        "password": true
-      }
-    ],
     "servers": {
       "razorpay-remote": {
         "command": "npx",
         "args": [
-          "mcp-remote",
-          "https://mcp.razorpay.com/mcp",
-          "--header",
-          "Authorization: Basic ${input:merchant_token}"
+          "-y",
+          "mcp-remote@0.18.3",
+          "https://mcp.razorpay.com/mcp"
         ]
       }
     }
@@ -188,23 +170,7 @@ Learn more about MCP servers in VS Code's [agent mode documentation](https://cod
 
 ## Authentication
 
-The Remote MCP Server uses merchant token-based authentication. To generate your merchant token:
-
-1. Go to the [Razorpay Dashboard](https://dashboard.razorpay.com/) and navigate to Settings > API Keys
-2. Locate your API Key and API Secret:
-   - API Key is visible on the dashboard
-   - API Secret is generated only once when you first create it. **Important:** Do not generate a new secret if you already have one
-
-3. Generate your merchant token by running this command in your terminal:
-   ```bash
-   echo <RAZORPAY_API_KEY>:<RAZORPAY_API_SECRET> | base64
-   ```
-   Replace `<RAZORPAY_API_KEY>` and `<RAZORPAY_API_SECRET>` with your actual credentials
-
-4. Copy the base64-encoded output - this is your merchant token for the Remote MCP Server
-
-> **Note:** For local MCP Server deployment, you can use the API Key and Secret directly without generating a merchant token.
-     
+The Remote MCP Server uses OAuth. The first time you connect, a browser window opens where you sign in with your Razorpay account.
 
 ## Local MCP Server
 
@@ -386,6 +352,8 @@ The server requires the following configuration:
 - `LOG_FILE` (optional): Path to log file for server logs
 - `TOOLSETS` (optional): Comma-separated list of toolsets to enable (default: "all")
 - `READ_ONLY` (optional): Run server in read-only mode (default: false)
+- `RAZORPAY_REGION` (optional): Region of your Razorpay account: `IN`, `SG`, `MY` or `US` (default: detected from the API key, else `IN`)
+- `RAZORPAY_REGION_CONFIG` (optional): Path to a YAML file that overrides region profiles
 
 ### Command Line Flags
 
@@ -396,6 +364,87 @@ The server supports the following command line flags:
 - `--log-file` or `-l`: Path to log file
 - `--toolsets` or `-t`: Comma-separated list of toolsets to enable
 - `--read-only`: Run server in read-only mode
+- `--region`: Region of your Razorpay account: `IN`, `SG`, `MY` or `US` (default: detected from the API key, else `IN`)
+- `--region-config`: Path to a YAML file that overrides region profiles
+
+### Regions
+
+The local server runs for one region at a time. The region decides:
+
+- which Razorpay API host is called,
+- which tools are available (products not offered in the region are hidden),
+- the default currency and how amounts are described to the AI, taken from [i18nify](https://github.com/razorpay/i18nify).
+
+How the region is chosen:
+
+1. `--region` / `RAZORPAY_REGION`, if set.
+2. Otherwise the country in the API key: keys like `rzp_live_sg_…` or `rzp_test_us_…` select `SG` or `US`.
+3. Otherwise `IN`, exactly as before. Malaysia keys carry no country code, so Malaysian accounts must set `--region MY`.
+
+Setting a region that does not match the key's country (for example `--region IN` with an `rzp_live_sg_…` key) stops the server with an error.
+
+| Region | API host | Not available |
+|---|---|---|
+| `IN` | `api.razorpay.com` | none (all tools) |
+| `SG` | `api-sg.razorpay.com` | UPI payment links, QR codes, payouts, registration links, instant settlements, checkout integration |
+| `MY` | `api.razorpay.com` | UPI payment links, QR codes, payouts, instant settlements, checkout integration |
+| `US` | `api-us.razorpay.com` | UPI payment links, QR codes, payouts, registration links, instant settlements, checkout integration |
+
+Region profiles live in [`pkg/region/profiles`](pkg/region/profiles).
+
+**Region and `--toolsets` together:** the region profile is the ceiling. It
+decides which tools exist for the region; `--toolsets` (and `--read-only`)
+only narrow that set further. Asking for a toolset with no tools in the region
+(for example `--toolsets payouts --region SG`) stops the server with an error;
+tools of a requested toolset that the region does not offer are left out and
+logged. The same applies to profiles loaded with `--region-config`.
+
+If you have accounts in more than one region, add one server per region in
+your MCP client, each with that region's keys:
+
+```json
+{
+    "mcpServers": {
+        "razorpay-in": {
+            "command": "docker",
+            "args": ["run", "--rm", "-i", "-e", "RAZORPAY_KEY_ID", "-e", "RAZORPAY_KEY_SECRET", "razorpay/mcp"],
+            "env": {
+                "RAZORPAY_KEY_ID": "your_india_key_id",
+                "RAZORPAY_KEY_SECRET": "your_india_key_secret"
+            }
+        },
+        "razorpay-sg": {
+            "command": "docker",
+            "args": ["run", "--rm", "-i", "-e", "RAZORPAY_KEY_ID", "-e", "RAZORPAY_KEY_SECRET", "razorpay/mcp"],
+            "env": {
+                "RAZORPAY_KEY_ID": "your_singapore_key_id",
+                "RAZORPAY_KEY_SECRET": "your_singapore_key_secret"
+            }
+        },
+        "razorpay-my": {
+            "command": "docker",
+            "args": ["run", "--rm", "-i", "-e", "RAZORPAY_KEY_ID", "-e", "RAZORPAY_KEY_SECRET", "-e", "RAZORPAY_REGION", "razorpay/mcp"],
+            "env": {
+                "RAZORPAY_KEY_ID": "your_malaysia_key_id",
+                "RAZORPAY_KEY_SECRET": "your_malaysia_key_secret",
+                "RAZORPAY_REGION": "MY"
+            }
+        }
+    }
+}
+```
+
+With Docker, pass the region as `-e RAZORPAY_REGION` (needed for Malaysia, whose
+keys carry no country). A `--region-config` file must also be mounted into the
+container, for example `-v /path/regions.yaml:/regions.yaml -e RAZORPAY_REGION_CONFIG=/regions.yaml`.
+
+A `--region-config` entry only needs the fields it changes; the rest are kept
+from the built-in profile. For example, to serve only payment reads in SG:
+
+```yaml
+SG:
+  tools: ["fetch_payment", "fetch_all_payments"]
+```
 
 ## Debugging the Server
 
