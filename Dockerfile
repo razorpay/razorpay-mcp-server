@@ -49,5 +49,8 @@ ENV CONFIG="" \
 # Switch to the non-root user
 USER rzp
 
-# Use shell form to allow variable substitution and conditional execution
-ENTRYPOINT ["sh", "-c", "./razorpay-mcp-server stdio --key ${RAZORPAY_KEY_ID} --secret ${RAZORPAY_KEY_SECRET} ${CONFIG:+--config ${CONFIG}} ${LOG_FILE:+--log-file ${LOG_FILE}}"]
+# Use shell form to allow variable substitution and conditional execution.
+# Credentials are read from RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET env vars by the
+# server itself; never pass them as CLI args, as argv is visible to all local users.
+# exec replaces the shell so the server runs as PID 1 and receives signals directly.
+ENTRYPOINT ["sh", "-c", "exec ./razorpay-mcp-server stdio ${CONFIG:+--config ${CONFIG}} ${LOG_FILE:+--log-file ${LOG_FILE}}"]
