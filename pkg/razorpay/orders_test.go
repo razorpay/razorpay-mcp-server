@@ -119,6 +119,27 @@ func Test_CreateOrder(t *testing.T) {
 				"invalid parameter type: first_payment_min_amount",
 		},
 		{
+			// receipt allows 40 characters; this one is 23 characters but
+			// 55 bytes, so a byte count would reject it before the API call
+			Name: "receipt limit counts characters, not bytes",
+			Request: map[string]interface{}{
+				"amount":   float64(10000),
+				"currency": "INR",
+				"receipt":  "बिक्री-रसीद-संख्या-0001",
+			},
+			MockHttpClient: func() (*http.Client, *httptest.Server) {
+				return mock.NewHTTPClient(
+					mock.Endpoint{
+						Path:     createOrderPath,
+						Method:   "POST",
+						Response: orderWithRequiredParamsResp,
+					},
+				)
+			},
+			ExpectError:    false,
+			ExpectedResult: orderWithRequiredParamsResp,
+		},
+		{
 			Name: "order creation fails",
 			Request: map[string]interface{}{
 				"amount":   float64(10000),

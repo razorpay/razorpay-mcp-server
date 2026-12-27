@@ -1,6 +1,7 @@
 package mcpgo
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -199,6 +200,55 @@ func TestValidateArgumentsRequiredStringRejectsEmpty(t *testing.T) {
 				"missing required parameter: order_id",
 				"missing required parameter: receipt",
 			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected,
+				ValidateArguments(parameters, tc.arguments))
+		})
+	}
+}
+
+func TestValidateArgumentsCountsCharactersNotBytes(t *testing.T) {
+	// create_order declares receipt with Max(40), advertised as maxLength 40.
+	parameters := []ToolParameter{
+		WithString("receipt", Max(40)),
+		WithString("code", Min(3)),
+	}
+
+	tests := []struct {
+		name      string
+		arguments map[string]interface{}
+		expected  []string
+	}{
+		{
+			name: "40 multi-byte characters fit a maxLength of 40",
+			arguments: map[string]interface{}{
+				"receipt": strings.Repeat("₹", 40), // 120 bytes
+			},
+		},
+		{
+			name: "a Devanagari receipt within 40 characters is accepted",
+			arguments: map[string]interface{}{
+				// 23 characters, 55 bytes
+				"receipt": "बिक्री-रसीद-संख्या-0001",
+			},
+		},
+		{
+			name: "41 characters exceed a maxLength of 40",
+			arguments: map[string]interface{}{
+				"receipt": strings.Repeat("₹", 41),
+			},
+			expected: []string{"receipt must be at most 40 characters"},
+		},
+		{
+			name: "two multi-byte characters are below a minLength of 3",
+			arguments: map[string]interface{}{
+				"code": "₹₹", // 6 bytes
+			},
+			expected: []string{"code must be at least 3 characters"},
 		},
 	}
 
