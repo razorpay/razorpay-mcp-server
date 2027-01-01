@@ -168,6 +168,21 @@ Add the following to your VS Code settings (JSON):
 
 Learn more about MCP servers in VS Code's [agent mode documentation](https://code.visualstudio.com/docs/copilot/chat/mcp-servers).
 
+### Usage with Agent Foundation (a13n)
+
+Razorpay is included as a built-in remote MCP preset (OAuth) in [Agent Foundation (a13n)](https://a13n.dev/integrations/#razorpay), or import this Harness UI MCP server definition directly:
+
+```yaml
+schema_version: "2"
+kind: mcp_server
+id: mcp-razorpay
+name: Razorpay
+transport:
+  url: https://mcp.razorpay.com/mcp
+  oauth:
+    registration: dcr
+```
+
 ## Authentication
 
 The Remote MCP Server uses OAuth. The first time you connect, a browser window opens where you sign in with your Razorpay account.
